@@ -1,0 +1,9 @@
+Package: com.local.banmabypass
+Name: BanmaBypass
+Version: 0.0.1
+Architecture: iphoneos-arm
+Description: Meituan crowdsource sideload bypass (SSL/JB guards)
+Maintainer: local
+Author: local
+Section: System
+Depends: mobilesubstrate (>= 0.9.5000)
