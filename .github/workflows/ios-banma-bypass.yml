@@ -26,6 +26,11 @@ jobs:
         run: |
           git clone --depth=1 https://github.com/theos/theos.git "$THEOS"
 
+      - name: Bootstrap Theos vendor
+        run: |
+          "$THEOS/bin/update-theos"
+          ls -la "$THEOS/vendor/include" "$THEOS/vendor/lib"
+
       - name: Link iPhoneOS SDK for Theos
         run: |
           SDK_PATH=$(xcrun --sdk iphoneos --show-sdk-path)
