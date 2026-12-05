@@ -47,13 +47,26 @@ jobs:
           set -euxo pipefail
           make clean || true
           make 2>&1 | tee ../../build-theos.log
-          find .theos -name 'BanmaBypass.dylib' -ls
+          find .theos -type f -name '*.dylib' -ls
+
+      - name: Collect dylib for upload
+        run: |
+          set -euxo pipefail
+          DY=$(find ios/banma_bypass/.theos -type f \( -name 'BanmaBypass.dylib' -o -name 'libBanmaBypass.dylib' \) | head -1)
+          if [ -z "$DY" ]; then
+            echo "No .dylib under .theos — listing:"
+            find ios/banma_bypass/.theos -type f | head -50
+            exit 1
+          fi
+          mkdir -p dist
+          cp "$DY" dist/BanmaBypass.dylib
+          ls -la dist/BanmaBypass.dylib
 
       - name: Upload dylib artifact
         uses: actions/upload-artifact@v4
         with:
           name: BanmaBypass-dylib
-          path: ios/banma_bypass/.theos/**/BanmaBypass.dylib
+          path: dist/BanmaBypass.dylib
           if-no-files-found: error
 
       - name: Upload build log on failure
