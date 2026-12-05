@@ -1,0 +1,31 @@
+name: Build BanmaBypass.dylib
+
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - "ios/banma_bypass/**"
+      - ".github/workflows/ios-banma-bypass.yml"
+
+jobs:
+  build-dylib:
+    runs-on: macos-14
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Theos
+        run: |
+          export THEOS="$GITHUB_WORKSPACE/theos"
+          git clone --depth=1 https://github.com/theos/theos.git "$THEOS"
+          echo "THEOS=$THEOS" >> "$GITHUB_ENV"
+
+      - name: Build BanmaBypass.dylib
+        working-directory: ios/banma_bypass
+        run: make clean && make
+
+      - name: Upload dylib artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: BanmaBypass-dylib
+          path: ios/banma_bypass/.theos/obj/**/BanmaBypass.dylib
+          if-no-files-found: error
