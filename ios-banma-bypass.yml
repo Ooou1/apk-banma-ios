@@ -29,35 +29,3 @@ jobs:
           name: BanmaBypass-dylib
           path: ios/banma_bypass/.theos/obj/**/BanmaBypass.dylib
           if-no-files-found: error
-
-  inject-ipa:
-    needs: build-dylib
-    runs-on: ubuntu-latest
-    if: hashFiles('14.0.6.ipa') != ''
-    steps:
-      - uses: actions/checkout@v4
-
-      - uses: actions/download-artifact@v4
-        with:
-          name: BanmaBypass-dylib
-          path: tools/build/ios
-
-      - name: Normalize dylib path
-        run: |
-          mkdir -p tools/build/ios
-          D=$(find tools/build/ios -name 'BanmaBypass.dylib' | head -1)
-          cp "$D" tools/build/ios/BanmaBypass.dylib
-
-      - name: Inject into IPA
-        run: |
-          pip install lief
-          python tools/inject_ipa_dylib.py \
-            --ipa 14.0.6.ipa \
-            --dylib tools/build/ios/BanmaBypass.dylib \
-            --out tools/build/14.0.6-banma-bypass-unsigned.ipa
-
-      - name: Upload injected IPA
-        uses: actions/upload-artifact@v4
-        with:
-          name: 14.0.6-banma-bypass-unsigned-ipa
-          path: tools/build/14.0.6-banma-bypass-unsigned.ipa
