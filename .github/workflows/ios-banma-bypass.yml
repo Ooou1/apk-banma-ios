@@ -7,25 +7,53 @@ on:
       - "ios/banma_bypass/**"
       - ".github/workflows/ios-banma-bypass.yml"
 
+env:
+  THEOS: ${{ github.workspace }}/theos
+
 jobs:
   build-dylib:
     runs-on: macos-latest
     steps:
       - uses: actions/checkout@v4
 
+      - name: Xcode & tools
+        run: |
+          sudo xcode-select -s /Applications/Xcode.app/Contents/Developer
+          xcodebuild -version
+          brew install ldid
+
       - name: Install Theos
         run: |
-          export THEOS="$GITHUB_WORKSPACE/theos"
           git clone --depth=1 https://github.com/theos/theos.git "$THEOS"
-          echo "THEOS=$THEOS" >> "$GITHUB_ENV"
+
+      - name: Link iPhoneOS SDK for Theos
+        run: |
+          SDK_PATH=$(xcrun --sdk iphoneos --show-sdk-path)
+          SDK_VER=$(xcrun --sdk iphoneos --show-sdk-version)
+          mkdir -p "$THEOS/sdks"
+          SDK_NAME="iPhoneOS${SDK_VER}.sdk"
+          rm -rf "$THEOS/sdks/$SDK_NAME"
+          ln -sf "$SDK_PATH" "$THEOS/sdks/$SDK_NAME"
+          ls -la "$THEOS/sdks"
 
       - name: Build BanmaBypass.dylib
         working-directory: ios/banma_bypass
-        run: make clean && make
+        run: |
+          set -euxo pipefail
+          make clean || true
+          make 2>&1 | tee ../../build-theos.log
+          find .theos -name 'BanmaBypass.dylib' -ls
 
       - name: Upload dylib artifact
         uses: actions/upload-artifact@v4
         with:
           name: BanmaBypass-dylib
-          path: ios/banma_bypass/.theos/obj/**/BanmaBypass.dylib
+          path: ios/banma_bypass/.theos/**/BanmaBypass.dylib
           if-no-files-found: error
+
+      - name: Upload build log on failure
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: build-theos-log
+          path: build-theos.log
