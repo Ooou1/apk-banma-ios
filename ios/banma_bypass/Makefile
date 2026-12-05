@@ -9,7 +9,7 @@ LIBRARY_NAME = BanmaBypass
 
 BanmaBypass_FILES = BanmaBypass.m
 BanmaBypass_CFLAGS = -fobjc-arc -Wno-deprecated-declarations
-BanmaBypass_LDFLAGS = -framework Foundation -framework UIKit -framework Security
+BanmaBypass_LDFLAGS = -framework Foundation -framework Security
 BanmaBypass_INSTALL_PATH = /Library/MobileSubstrate/DynamicLibraries
 
 include $(THEOS)/makefiles/library.mk
