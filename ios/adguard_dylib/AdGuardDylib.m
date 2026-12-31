@@ -178,10 +178,41 @@ int rebind_symbols(struct rebinding rebindings[], size_t rebindings_nel) {
     return retval;
 }
 
+// 仅对主程序 Mach-O 做 fishhook（勿全量 _dyld_image，巨魔/早期注入易闪退）
+static void rebind_symbols_main_executable(struct rebinding rebindings[], size_t nel) {
+    struct rebindings_entry *entry = NULL;
+    if (prepend_rebindings(&entry, rebindings, nel) < 0 || !entry) return;
+    for (uint32_t i = 0; i < _dyld_image_count(); i++) {
+        const char *name = _dyld_get_image_name(i);
+        if (name && strstr(name, ".app/") && !strstr(name, ".framework/")) {
+            rebind_symbols_for_image(entry, _dyld_get_image_header(i), _dyld_get_image_vmaddr_slide(i));
+            break;
+        }
+    }
+    free(entry->rebindings);
+    free(entry);
+}
+
+// dyld interpose：只影响加载链，不扫全系统镜像（与 BanmaBypass 同思路）
+#define ADG_DYLD_INTERPOSE(_replacement, _replacee)                                               \
+    __attribute__((used)) static struct {                                                         \
+        const void *replacement;                                                                  \
+        const void *replacee;                                                                     \
+    } _interpose_##_replacee __attribute__((section("__DATA,__interpose"))) = {                   \
+        (const void *)(unsigned long)&_replacement, (const void *)(unsigned long)&_replacee };
+
 // ==================== 1. 底层文件隐藏 (对抗重签名检测) ====================
 
 static int (*orig_open)(const char *path, int oflag, ...);
 static int (*orig_access)(const char *path, int amode);
+
+static void adg_resolve_orig_open(void) {
+    if (!orig_open) orig_open = (int (*)(const char *, int, ...))dlsym(RTLD_NEXT, "open");
+}
+
+static void adg_resolve_orig_access(void) {
+    if (!orig_access) orig_access = (int (*)(const char *, int))dlsym(RTLD_NEXT, "access");
+}
 
 int my_open(const char *path, int oflag, ...) {
     if (path && strstr(path, "embedded.mobileprovision")) {
@@ -189,6 +220,8 @@ int my_open(const char *path, int oflag, ...) {
         return -1;
     }
     mode_t mode = 0;
+    adg_resolve_orig_open();
+    if (!orig_open) return -1;
     if (oflag & O_CREAT) {
         va_list args;
         va_start(args, oflag);
@@ -204,8 +237,13 @@ int my_access(const char *path, int amode) {
         errno = ENOENT;
         return -1;
     }
+    adg_resolve_orig_access();
+    if (!orig_access) return -1;
     return orig_access(path, amode);
 }
+
+ADG_DYLD_INTERPOSE(my_open, open)
+ADG_DYLD_INTERPOSE(my_access, access)
 
 // ==================== 2. 云端配置与卡密管理 ====================
 
@@ -429,10 +467,20 @@ static NSString * const kSavedLicenseKey = @"AdGuard_Saved_License_Key";
 static int (*orig_getaddrinfo)(const char *, const char *, const struct addrinfo *, struct addrinfo **);
 static int (*orig_connect)(int, const struct sockaddr *, socklen_t);
 
+static void adg_resolve_orig_getaddrinfo(void) {
+    if (!orig_getaddrinfo) orig_getaddrinfo = (int (*)(const char *, const char *, const struct addrinfo *, struct addrinfo **))dlsym(RTLD_NEXT, "getaddrinfo");
+}
+
+static void adg_resolve_orig_connect(void) {
+    if (!orig_connect) orig_connect = (int (*)(int, const struct sockaddr *, socklen_t))dlsym(RTLD_NEXT, "connect");
+}
+
 int my_getaddrinfo(const char *hostname, const char *servname, const struct addrinfo *hints, struct addrinfo **res) {
     if (hostname && [[AdGuardManager sharedManager] shouldBlockHost:[NSString stringWithUTF8String:hostname]]) {
         return EAI_FAIL;
     }
+    adg_resolve_orig_getaddrinfo();
+    if (!orig_getaddrinfo) return EAI_FAIL;
     return orig_getaddrinfo(hostname, servname, hints, res);
 }
 
@@ -449,7 +497,17 @@ int my_connect(int sockfd, const struct sockaddr *addr, socklen_t addrlen) {
             return -1;
         }
     }
+    adg_resolve_orig_connect();
+    if (!orig_connect) { errno = ENOTCONN; return -1; }
     return orig_connect(sockfd, addr, addrlen);
+}
+
+static void adg_install_network_hooks(void) {
+    struct rebinding netHooks[] = {
+        {"getaddrinfo", (void *)my_getaddrinfo, (void **)&orig_getaddrinfo},
+        {"connect", (void *)my_connect, (void **)&orig_connect}
+    };
+    rebind_symbols_main_executable(netHooks, 2);
 }
 
 // ==================== 4. 业务 Hook 与防篡改绕过 ====================
@@ -618,11 +676,25 @@ static void setupBanmaSpecificHooks(void) {
 }
 
 + (UIWindow *)getKeyWindow {
+    UIApplication *app = [UIApplication performSelector:@selector(sharedApplication)];
+    if (!app) return nil;
     UIWindow *targetWindow = nil;
-    for (UIWindow *w in [UIApplication sharedApplication].windows) {
-        if (w.isKeyWindow) { targetWindow = w; break; }
+    if (@available(iOS 13.0, *)) {
+        for (UIScene *scene in app.connectedScenes) {
+            if (scene.activationState != UISceneActivationStateForegroundActive) continue;
+            if (![scene isKindOfClass:[UIWindowScene class]]) continue;
+            for (UIWindow *w in ((UIWindowScene *)scene).windows) {
+                if (w.isKeyWindow) return w;
+                if (!targetWindow) targetWindow = w;
+            }
+        }
     }
-    if (!targetWindow) targetWindow = [UIApplication sharedApplication].windows.firstObject;
+    if (!targetWindow) {
+        for (UIWindow *w in app.windows) {
+            if (w.isKeyWindow) { targetWindow = w; break; }
+        }
+    }
+    if (!targetWindow) targetWindow = app.windows.firstObject;
     return targetWindow;
 }
 
@@ -711,21 +783,21 @@ static void setupBanmaSpecificHooks(void) {
 
 // ==================== 6. 入口函数 ====================
 
-__attribute__((constructor)) static void initialize_AdGuardDylib(void) {
-    struct rebinding rebindings[] = {
-        {"open", (void *)my_open, (void **)&orig_open},
-        {"access", (void *)my_access, (void **)&orig_access},
-        {"getaddrinfo", (void *)my_getaddrinfo, (void **)&orig_getaddrinfo},
-        {"connect", (void *)my_connect, (void **)&orig_connect}
-    };
-    rebind_symbols(rebindings, 4);
-
+static void adg_bootstrap(void) {
     [NSURLProtocol registerClass:[AdBlockURLProtocol class]];
-
+    adg_install_network_hooks();
     setupBanmaSpecificHooks();
-    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(1.5 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
-        setupBanmaSpecificHooks();
-    });
-
     [FloatingSwitchView setupUIAndGestures];
+}
+
+__attribute__((constructor)) static void initialize_AdGuardDylib(void) {
+    // 巨魔/TrollStore 极早加载：禁止在 constructor 里全量 fishhook / 碰 UIApplication
+    dispatch_async(dispatch_get_main_queue(), ^{
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.8 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+            adg_bootstrap();
+        });
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(2.0 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+            setupBanmaSpecificHooks();
+        });
+    });
 }
