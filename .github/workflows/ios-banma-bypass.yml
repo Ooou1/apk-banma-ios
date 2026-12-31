@@ -1,0 +1,78 @@
+name: Build BanmaBypass.dylib
+
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - "ios/banma_bypass/**"
+      - ".github/workflows/ios-banma-bypass.yml"
+
+env:
+  THEOS: ${{ github.workspace }}/theos
+
+jobs:
+  build-dylib:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Xcode & tools
+        run: |
+          sudo xcode-select -s /Applications/Xcode.app/Contents/Developer
+          xcodebuild -version
+          brew install ldid
+
+      - name: Install Theos
+        run: |
+          git clone --depth=1 https://github.com/theos/theos.git "$THEOS"
+
+      - name: Bootstrap Theos vendor
+        run: |
+          "$THEOS/bin/update-theos"
+          ls -la "$THEOS/vendor/include" "$THEOS/vendor/lib"
+
+      - name: Link iPhoneOS SDK for Theos
+        run: |
+          SDK_PATH=$(xcrun --sdk iphoneos --show-sdk-path)
+          SDK_VER=$(xcrun --sdk iphoneos --show-sdk-version)
+          mkdir -p "$THEOS/sdks"
+          SDK_NAME="iPhoneOS${SDK_VER}.sdk"
+          rm -rf "$THEOS/sdks/$SDK_NAME"
+          ln -sf "$SDK_PATH" "$THEOS/sdks/$SDK_NAME"
+          ls -la "$THEOS/sdks"
+
+      - name: Build BanmaBypass.dylib
+        working-directory: ios/banma_bypass
+        run: |
+          set -euxo pipefail
+          make clean || true
+          make 2>&1 | tee ../../build-theos.log
+          find .theos -type f -name '*.dylib' -ls
+
+      - name: Collect dylib for upload
+        run: |
+          set -euxo pipefail
+          DY=$(find ios/banma_bypass/.theos -type f \( -name 'BanmaBypass.dylib' -o -name 'libBanmaBypass.dylib' \) | head -1)
+          if [ -z "$DY" ]; then
+            echo "No .dylib under .theos — listing:"
+            find ios/banma_bypass/.theos -type f | head -50
+            exit 1
+          fi
+          mkdir -p dist
+          cp "$DY" dist/BanmaBypass.dylib
+          ldid -S dist/BanmaBypass.dylib
+          ls -la dist/BanmaBypass.dylib
+
+      - name: Upload dylib artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: BanmaBypass-dylib
+          path: dist/BanmaBypass.dylib
+          if-no-files-found: error
+
+      - name: Upload build log on failure
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: build-theos-log
+          path: build-theos.log
