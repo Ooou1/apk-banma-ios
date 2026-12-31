@@ -8,6 +8,9 @@ on:
 env:
   THEOS: ${{ github.workspace }}/theos
 
+permissions:
+  contents: write
+
 jobs:
   build-dylib:
     runs-on: macos-latest
@@ -87,17 +90,18 @@ jobs:
           if-no-files-found: error
 
       - name: Publish libAdGuard for direct download
-        uses: ncipollo/release-action@v1
+        uses: softprops/action-gh-release@v2
         with:
-          tag: libAdGuard-latest
-          commit: main
-          allowUpdates: true
-          makeLatest: true
-          artifacts: dist/libAdGuard.dylib
-          artifactContentType: application/octet-stream
+          tag_name: libAdGuard-latest
+          name: libAdGuard.dylib (rolling latest)
+          files: dist/libAdGuard.dylib
+          make_latest: true
+          overwrite_files: true
+          generate_release_notes: false
           body: |
-            Rolling build of `libAdGuard.dylib` (8899 verify + `enc=1` decrypt).
-            Source commit: ${{ github.sha }}
+            Rolling build (8899 verify + enc=1 decrypt). Commit ${{ github.sha }}.
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
       - name: Upload build log on failure
         if: failure()
