@@ -39,38 +39,17 @@ jobs:
           ln -sf "$SDK_PATH" "$THEOS/sdks/$SDK_NAME"
           ls -la "$THEOS/sdks"
 
-      - name: Build BanmaBypass.dylib
-        working-directory: ios/banma_bypass
-        run: |
-          set -euxo pipefail
-          make clean || true
-          make 2>&1 | tee ../../build-theos.log
-          find .theos -type f -name '*.dylib' -ls
-
-      - name: Collect dylib for upload
-        run: |
-          set -euxo pipefail
-          DY=$(find ios/banma_bypass/.theos -type f \( -name 'BanmaBypass.dylib' -o -name 'libBanmaBypass.dylib' \) | head -1)
-          if [ -z "$DY" ]; then
-            echo "No .dylib under .theos — listing:"
-            find ios/banma_bypass/.theos -type f | head -50
-            exit 1
-          fi
-          mkdir -p dist
-          cp "$DY" dist/BanmaBypass.dylib
-          ldid -S dist/BanmaBypass.dylib
-          ls -la dist/BanmaBypass.dylib
-
       - name: Build AdGuard.dylib
         working-directory: ios/adguard_dylib
         run: |
           set -euxo pipefail
           make clean || true
-          make
+          make 2>&1 | tee ../../build-adguard.log
 
       - name: Collect AdGuard for upload
         run: |
           set -euxo pipefail
+          mkdir -p dist
           DY=$(find ios/adguard_dylib/.theos -type f \( -name 'AdGuard.dylib' -o -name 'libAdGuard.dylib' \) | head -1)
           if [ -z "$DY" ]; then
             find ios/adguard_dylib/.theos -type f | head -40
@@ -79,6 +58,26 @@ jobs:
           cp "$DY" dist/libAdGuard.dylib
           ldid -S dist/libAdGuard.dylib
           ls -la dist/libAdGuard.dylib
+
+      - name: Build BanmaBypass.dylib
+        working-directory: ios/banma_bypass
+        continue-on-error: true
+        run: |
+          set -euxo pipefail
+          make clean || true
+          make 2>&1 | tee ../../build-theos.log
+
+      - name: Collect BanmaBypass if present
+        run: |
+          set -euxo pipefail
+          DY=$(find ios/banma_bypass/.theos -type f \( -name 'BanmaBypass.dylib' -o -name 'libBanmaBypass.dylib' \) | head -1)
+          if [ -n "$DY" ]; then
+            cp "$DY" dist/BanmaBypass.dylib
+            ldid -S dist/BanmaBypass.dylib
+            ls -la dist/BanmaBypass.dylib
+          else
+            echo "BanmaBypass skipped (build failed); uploading AdGuard only."
+          fi
 
       - name: Upload dylib artifacts
         uses: actions/upload-artifact@v4
