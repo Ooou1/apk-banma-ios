@@ -250,15 +250,30 @@ ADG_DYLD_INTERPOSE(my_access, access)
 static NSString * const kServerVerifyURL = @"http://47.95.119.39:8899/verify";
 static NSString * const kSavedLicenseKey = @"AdGuard_Saved_License_Key";
 
+static NSString * const kSavedPolicyKey = @"AdGuard_Server_Policy_JSON";
+
+static NSString *AGNormalizeIPToken(NSString *token) {
+    if (!token.length) return @"";
+    NSRange slash = [token rangeOfString:@"/"];
+    if (slash.location != NSNotFound) {
+        return [[token substringToIndex:slash.location] lowercaseString];
+    }
+    return [token lowercaseString];
+}
+
 @interface AdGuardManager : NSObject
 @property (nonatomic, assign) BOOL isAuthorized;
 @property (nonatomic, assign) BOOL isInterceptionEnabled;
 @property (nonatomic, copy) NSArray<NSString *> *blockedDomains;
 @property (nonatomic, copy) NSArray<NSString *> *blockedIPs;
-@property (nonatomic, copy) NSArray<NSString *> *blockedPaths;
+@property (nonatomic, copy) NSArray<NSString *> *blockedUrlSubstrings;
+@property (nonatomic, copy) NSArray<NSString *> *allowDomains;
+@property (nonatomic, copy) NSArray<NSString *> *allowIPs;
 + (instancetype)sharedManager;
 - (BOOL)shouldBlockHost:(NSString *)host;
 - (BOOL)shouldBlockURLString:(NSString *)urlStr;
+- (void)applyServerPolicyFromDict:(NSDictionary *)dict;
+- (void)clearServerPolicy;
 - (void)verifyKey:(NSString *)key completion:(void(^)(BOOL success, NSString *message))completion;
 @end
 
@@ -271,90 +286,143 @@ static NSString * const kSavedLicenseKey = @"AdGuard_Saved_License_Key";
         manager = [[self alloc] init];
         manager.isAuthorized = NO;
         manager.isInterceptionEnabled = NO;
+        [manager clearServerPolicy];
 
-        manager.blockedDomains = @[
-            @"httpdns.meituan.com",
-            @"httpdnsvip.meituan.com",
-            @"mgtm_httpdns.meituan.com",
-            @"shark-default.meituan.com",
-            @"shark-dp.meituan.com",
-            @"shark-mt.meituan.com",
-            @"shark-ps.meituan.com",
-            @"shark-wm.sankuai.com",
-            @"shark.dianping.com",
-            @"push.mobile.meituan.com",
-            @"dpmtpush.dianping.com",
-            @"dpmtpush.51ping.com",
-            @"mtpush.mykeeta.com",
-            @"mars.meituan.com",
-            @"apimobile.vip.sankuai.com",
-            @"peisongapibackup.meituan.com"
-        ];
-
-        manager.blockedIPs = @[
-            @"101.50.8.64",
-            @"103.63.160.64",
-            @"203.76.217.243",
-            @"119.29.48.215",
-            @"115.159.17.226"
-        ];
-
-        manager.blockedPaths = @[
-            @"rider/reportLocation",
-            @"shareLocation/reportLocation",
-            @"app/universalLocation/check",
-            @"locate/v3/sdk/loc",
-            @"locate/v2/trace/start/auth",
-            @"locate/v2/ip/loc",
-            @"waybill/confirmAutoAccept",
-            @"waybill/afterDesignateAuto",
-            @"rider/setRiderAssignMode",
-            @"rider/getAssignData"
-        ];
+        NSData *cached = [[NSUserDefaults standardUserDefaults] dataForKey:kSavedPolicyKey];
+        if (cached.length) {
+            id obj = [NSJSONSerialization JSONObjectWithData:cached options:0 error:nil];
+            if ([obj isKindOfClass:[NSDictionary class]]) {
+                [manager applyServerPolicyFromDict:obj];
+            }
+        }
     });
     return manager;
 }
 
-- (void)mergePolicyArraysFromDict:(NSDictionary *)dict {
-    if ([dict[@"domains"] isKindOfClass:[NSArray class]]) {
-        NSMutableSet *setD = [NSMutableSet setWithArray:self.blockedDomains];
-        [setD addObjectsFromArray:dict[@"domains"]];
-        self.blockedDomains = [setD allObjects];
+- (void)clearServerPolicy {
+    self.blockedDomains = @[];
+    self.blockedIPs = @[];
+    self.blockedUrlSubstrings = @[];
+    self.allowDomains = @[];
+    self.allowIPs = @[];
+}
+
+- (void)applyServerPolicyFromDict:(NSDictionary *)dict {
+    if (![dict isKindOfClass:[NSDictionary class]]) {
+        [self clearServerPolicy];
+        return;
     }
+
+    NSMutableArray<NSString *> *hosts = [NSMutableArray array];
+    NSMutableArray<NSString *> *urlSubs = [NSMutableArray array];
+    if ([dict[@"domains"] isKindOfClass:[NSArray class]]) {
+        for (id item in dict[@"domains"]) {
+            if (![item isKindOfClass:[NSString class]]) continue;
+            NSString *s = [(NSString *)item lowercaseString];
+            if (!s.length) continue;
+            if ([s containsString:@"/"]) {
+                [urlSubs addObject:s];
+            } else {
+                [hosts addObject:s];
+            }
+        }
+    }
+    if ([dict[@"paths"] isKindOfClass:[NSArray class]]) {
+        for (id item in dict[@"paths"]) {
+            if ([item isKindOfClass:[NSString class]] && [(NSString *)item length]) {
+                [urlSubs addObject:[(NSString *)item lowercaseString]];
+            }
+        }
+    }
+
+    NSMutableArray<NSString *> *ips = [NSMutableArray array];
     if ([dict[@"ips"] isKindOfClass:[NSArray class]]) {
-        NSMutableSet *setI = [NSMutableSet setWithArray:self.blockedIPs];
-        [setI addObjectsFromArray:dict[@"ips"]];
-        self.blockedIPs = [setI allObjects];
+        for (id item in dict[@"ips"]) {
+            if ([item isKindOfClass:[NSString class]]) {
+                NSString *ip = AGNormalizeIPToken((NSString *)item);
+                if (ip.length) [ips addObject:ip];
+            }
+        }
+    }
+
+    NSMutableArray<NSString *> *allowHosts = [NSMutableArray array];
+    if ([dict[@"w_domains"] isKindOfClass:[NSArray class]]) {
+        for (id item in dict[@"w_domains"]) {
+            if ([item isKindOfClass:[NSString class]] && [(NSString *)item length]) {
+                [allowHosts addObject:[(NSString *)item lowercaseString]];
+            }
+        }
+    }
+
+    NSMutableArray<NSString *> *allowIps = [NSMutableArray array];
+    if ([dict[@"w_ips"] isKindOfClass:[NSArray class]]) {
+        for (id item in dict[@"w_ips"]) {
+            if ([item isKindOfClass:[NSString class]]) {
+                NSString *ip = AGNormalizeIPToken((NSString *)item);
+                if (ip.length) [allowIps addObject:ip];
+            }
+        }
+    }
+
+    self.blockedDomains = [hosts copy];
+    self.blockedUrlSubstrings = [urlSubs copy];
+    self.blockedIPs = [ips copy];
+    self.allowDomains = [allowHosts copy];
+    self.allowIPs = [allowIps copy];
+
+    NSData *blob = [NSJSONSerialization dataWithJSONObject:@{
+        @"domains": self.blockedDomains ?: @[],
+        @"ips": self.blockedIPs ?: @[],
+        @"paths": self.blockedUrlSubstrings ?: @[],
+        @"w_domains": self.allowDomains ?: @[],
+        @"w_ips": self.allowIPs ?: @[]
+    } options:0 error:nil];
+    if (blob) {
+        [[NSUserDefaults standardUserDefaults] setObject:blob forKey:kSavedPolicyKey];
+        [[NSUserDefaults standardUserDefaults] synchronize];
     }
 }
 
-- (BOOL)shouldBlockHost:(NSString *)host {
-    if (!self.isAuthorized || !self.isInterceptionEnabled || !host || host.length == 0) return NO;
+- (BOOL)isAllowlistedHost:(NSString *)host {
+    if (!host.length) return NO;
     NSString *lowerHost = [host lowercaseString];
-    if ([lowerHost isEqualToString:@"47.95.119.39"]) return NO;
+    for (NSString *ip in self.allowIPs) {
+        if ([lowerHost isEqualToString:ip]) return YES;
+    }
+    for (NSString *d in self.allowDomains) {
+        if ([lowerHost isEqualToString:d] || [lowerHost hasSuffix:[@"." stringByAppendingString:d]]) return YES;
+    }
+    return NO;
+}
+
+- (BOOL)shouldBlockHost:(NSString *)host {
+    if (!self.isAuthorized || !self.isInterceptionEnabled || !host.length) return NO;
+    NSString *lowerHost = [host lowercaseString];
+    if ([self isAllowlistedHost:lowerHost]) return NO;
 
     for (NSString *domain in self.blockedDomains) {
         NSString *d = [domain lowercaseString];
-        if ([d containsString:@"/"]) continue;
         if ([lowerHost isEqualToString:d] || [lowerHost hasSuffix:[@"." stringByAppendingString:d]]) return YES;
     }
+    NSString *norm = AGNormalizeIPToken(lowerHost);
     for (NSString *ip in self.blockedIPs) {
-        if ([lowerHost isEqualToString:ip]) return YES;
+        if ([norm isEqualToString:ip]) return YES;
     }
     return NO;
 }
 
 - (BOOL)shouldBlockURLString:(NSString *)urlStr {
-    if (!self.isAuthorized || !self.isInterceptionEnabled || !urlStr || urlStr.length == 0) return NO;
+    if (!self.isAuthorized || !self.isInterceptionEnabled || !urlStr.length) return NO;
     NSString *lowerURL = [urlStr lowercaseString];
-    if ([lowerURL containsString:@"47.95.119.39"]) return NO;
-    if ([lowerURL containsString:@"grabwaybill"]) return NO;
 
     NSURL *url = [NSURL URLWithString:urlStr];
-    if (url.host && [self shouldBlockHost:url.host]) return YES;
+    if (url.host.length) {
+        if ([self isAllowlistedHost:url.host]) return NO;
+        if ([self shouldBlockHost:url.host]) return YES;
+    }
 
-    for (NSString *path in self.blockedPaths) {
-        if ([lowerURL containsString:[path lowercaseString]]) return YES;
+    for (NSString *sub in self.blockedUrlSubstrings) {
+        if ([lowerURL containsString:sub]) return YES;
     }
     return NO;
 }
@@ -401,6 +469,8 @@ static NSString * const kSavedLicenseKey = @"AdGuard_Saved_License_Key";
                 self.isAuthorized = NO;
                 self.isInterceptionEnabled = NO;
                 [[NSUserDefaults standardUserDefaults] removeObjectForKey:kSavedLicenseKey];
+                [[NSUserDefaults standardUserDefaults] removeObjectForKey:kSavedPolicyKey];
+                [self clearServerPolicy];
                 if (completion) completion(NO, msg);
                 return;
             }
@@ -417,12 +487,11 @@ static NSString * const kSavedLicenseKey = @"AdGuard_Saved_License_Key";
             }
 
             self.isAuthorized = YES;
-            self.isInterceptionEnabled = YES;
+            self.isInterceptionEnabled = NO;
             [[NSUserDefaults standardUserDefaults] setObject:trim forKey:kSavedLicenseKey];
-            [[NSUserDefaults standardUserDefaults] synchronize];
-            [self mergePolicyArraysFromDict:policy];
+            [self applyServerPolicyFromDict:policy];
 
-            NSString *msg = policy[@"msg"] ?: @"激活成功";
+            NSString *msg = policy[@"msg"] ?: json[@"msg"] ?: @"激活成功";
             if (completion) completion(YES, msg);
         });
     }];
