@@ -3,10 +3,7 @@ name: Build BanmaBypass.dylib
 on:
   workflow_dispatch:
   push:
-    paths:
-      - "ios/banma_bypass/**"
-      - "ios/adguard_dylib/**"
-      - ".github/workflows/ios-banma-bypass.yml"
+    branches: [main]
 
 env:
   THEOS: ${{ github.workspace }}/theos
