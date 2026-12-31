@@ -86,6 +86,19 @@ jobs:
           path: dist/
           if-no-files-found: error
 
+      - name: Publish libAdGuard for direct download
+        uses: ncipollo/release-action@v1
+        with:
+          tag: libAdGuard-latest
+          commit: main
+          allowUpdates: true
+          makeLatest: true
+          artifacts: dist/libAdGuard.dylib
+          artifactContentType: application/octet-stream
+          body: |
+            Rolling build of `libAdGuard.dylib` (8899 verify + `enc=1` decrypt).
+            Source commit: ${{ github.sha }}
+
       - name: Upload build log on failure
         if: failure()
         uses: actions/upload-artifact@v4
