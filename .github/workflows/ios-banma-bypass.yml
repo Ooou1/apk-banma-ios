@@ -90,6 +90,7 @@ jobs:
           if-no-files-found: error
 
       - name: Publish libAdGuard for direct download
+        continue-on-error: true
         uses: softprops/action-gh-release@v2
         with:
           tag_name: libAdGuard-latest
