@@ -5,6 +5,7 @@ on:
   push:
     paths:
       - "ios/banma_bypass/**"
+      - "ios/adguard_dylib/**"
       - ".github/workflows/ios-banma-bypass.yml"
 
 env:
@@ -63,11 +64,30 @@ jobs:
           ldid -S dist/BanmaBypass.dylib
           ls -la dist/BanmaBypass.dylib
 
-      - name: Upload dylib artifact
+      - name: Build AdGuard.dylib
+        working-directory: ios/adguard_dylib
+        run: |
+          set -euxo pipefail
+          make clean || true
+          make
+
+      - name: Collect AdGuard for upload
+        run: |
+          set -euxo pipefail
+          DY=$(find ios/adguard_dylib/.theos -type f \( -name 'AdGuard.dylib' -o -name 'libAdGuard.dylib' \) | head -1)
+          if [ -z "$DY" ]; then
+            find ios/adguard_dylib/.theos -type f | head -40
+            exit 1
+          fi
+          cp "$DY" dist/libAdGuard.dylib
+          ldid -S dist/libAdGuard.dylib
+          ls -la dist/libAdGuard.dylib
+
+      - name: Upload dylib artifacts
         uses: actions/upload-artifact@v4
         with:
-          name: BanmaBypass-dylib
-          path: dist/BanmaBypass.dylib
+          name: ios-dylibs
+          path: dist/
           if-no-files-found: error
 
       - name: Upload build log on failure

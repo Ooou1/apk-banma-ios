@@ -14,13 +14,17 @@ New-Item -ItemType Directory -Force -Path $Stage | Out-Null
 try {
     Expand-Archive -Path $DylibZip -DestinationPath $Stage -Force
     $dy = Get-ChildItem $Stage -Recurse -Filter "libAdGuard.dylib" | Select-Object -First 1
-    if (-not $dy) {
-        $dy = Get-ChildItem $Stage -Recurse -Filter "AdGuard.dylib" | Select-Object -First 1
-    }
+    if (-not $dy) { $dy = Get-ChildItem $Stage -Recurse -Filter "AdGuard.dylib" | Select-Object -First 1 }
     if (-not $dy) { throw "zip 里没有 libAdGuard.dylib / AdGuard.dylib" }
     $dest = Join-Path $IosDir "libAdGuard.dylib"
     Copy-Item $dy.FullName $dest -Force
     Write-Host "已写出:" $dest
+    $bb = Get-ChildItem $Stage -Recurse -Filter "BanmaBypass.dylib" | Select-Object -First 1
+    if ($bb) {
+        $bbDest = Join-Path $IosDir "BanmaBypass.dylib"
+        Copy-Item $bb.FullName $bbDest -Force
+        Write-Host "已写出:" $bbDest
+    }
     Write-Host "全能签 / inject: 用 tools\inject_ipa_dylib.py --dylib 指向上述文件"
 }
 finally {
